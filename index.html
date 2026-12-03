@@ -7,19 +7,37 @@
   body {
     font-family: Consolas, "Courier New", "DejaVu Sans Mono", monospace;
     font-size: 14px;
-    background: #f2f2f2;
+    background: linear-gradient(135deg, #f2f2f2 0%, #e2e2e6 100%) fixed;
     color: #111;
     margin: 20px;
   }
   h1 { font-size: 18px; margin: 0 0 2px 0; }
   .sub { color: #666; margin-bottom: 14px; }
-  fieldset { border: 1px solid #999; background: #fff; margin: 0 0 12px 0; padding: 8px 10px; }
+  fieldset {
+    border: 1px solid #a8a8a8;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.55);
+    margin: 0 0 12px 0;
+    padding: 8px 10px;
+  }
   legend { padding: 0 4px; }
   textarea { width: 100%; height: 170px; font-family: inherit; font-size: 13px; box-sizing: border-box; }
   input, button, select { font-family: inherit; font-size: 14px; }
   input[type=text] { width: 220px; }
-  button { padding: 2px 10px; border: 1px solid #555; background: #e4e4e4; cursor: pointer; }
-  button:disabled { color: #999; cursor: default; }
+  button {
+    padding: 2px 10px;
+    border: 1px solid rgba(0, 0, 0, 0.22);
+    border-radius: 3px;
+    background: rgba(255, 255, 255, 0.28);
+    color: #111;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 1px 2px rgba(0, 0, 0, 0.08);
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+    cursor: pointer;
+  }
+  button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.55); }
+  button:active:not(:disabled) { background: rgba(0, 0, 0, 0.06); box-shadow: none; }
+  button:disabled { color: #a0a0a0; border-color: rgba(0, 0, 0, 0.1); background: rgba(255, 255, 255, 0.12); box-shadow: none; cursor: default; }
   pre { margin: 0; white-space: pre-wrap; }
   .row { margin: 4px 0; }
   .error { color: #a00; }
@@ -50,6 +68,7 @@
   <div class="row">
     <input type="file" id="fileInput" accept=".txt">
     <button id="btnExample">Cargar ejemplo (contador de cadena, unario)</button>
+    <button id="btnExample2">Cargar ejemplo (complemento a2)</button>
   </div>
   <textarea id="source" spellcheck="false"></textarea>
   <div class="row"><button id="btnParse">Leer máquina</button></div>
@@ -123,6 +142,22 @@ F={q4}
 δ(q3,b)=(q3,b,L)
 δ(q3,c)=(q3,c,L)
 δ(q3,%)=(q4,%,S)`;
+
+const EXAMPLE_A2 = `###Máquina de Turing para calcular complemento a2###
+Q={q0,q1,q2,q3}
+Σ={0,1}
+T={0,1}
+q0=q0
+B=%
+F={q3}
+δ (q0,0)=(q0,1,R)
+δ (q0,1)=(q0,0,R)
+δ (q0,%)=(q1,%,L)
+δ (q1,0)=(q3,1,R)
+δ (q1,1)=(q2,0,L)
+δ (q2,1)=(q2,0,L)
+δ (q2,0)=(q3,1,S)
+δ (q2,%)=(q3,1,S)`;
 
 const MAX_STEPS = 5000;
 
@@ -406,7 +441,12 @@ document.getElementById('fileInput').addEventListener('change', function () {
 
 document.getElementById('btnExample').onclick = function () {
   document.getElementById('source').value = EXAMPLE;
-  document.getElementById('word').value = 'abc'; 
+  document.getElementById('word').value = 'abc';
+  loadMachine();
+};
+document.getElementById('btnExample2').onclick = function () {
+  document.getElementById('source').value = EXAMPLE_A2;
+  document.getElementById('word').value = '0110';
   loadMachine();
 };
 document.getElementById('btnParse').onclick = loadMachine;
