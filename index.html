@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Practica 9 - Maquina de Turing</title>
+<style>
+  body {
+    font-family: Consolas, "Courier New", "DejaVu Sans Mono", monospace;
+    font-size: 14px;
+    background: #f2f2f2;
+    color: #111;
+    margin: 20px;
+  }
+  h1 { font-size: 18px; margin: 0 0 2px 0; }
+  .sub { color: #666; margin-bottom: 14px; }
+  fieldset { border: 1px solid #999; background: #fff; margin: 0 0 12px 0; padding: 8px 10px; }
+  legend { padding: 0 4px; }
+  textarea { width: 100%; height: 170px; font-family: inherit; font-size: 13px; box-sizing: border-box; }
+  input, button, select { font-family: inherit; font-size: 14px; }
+  input[type=text] { width: 220px; }
+  button { padding: 2px 10px; border: 1px solid #555; background: #e4e4e4; cursor: pointer; }
+  button:disabled { color: #999; cursor: default; }
+  pre { margin: 0; white-space: pre-wrap; }
+  .row { margin: 4px 0; }
+  .error { color: #a00; }
+
+  .tape { display: flex; overflow-x: auto; padding: 4px 0 6px 0; }
+  .cell { flex: none; width: 30px; text-align: center; }
+  .cell .mark { height: 18px; }
+  .cell .sym { border: 1px solid #333; border-right: none; height: 30px; line-height: 30px; font-size: 16px; }
+  .cell:last-child .sym { border-right: 1px solid #333; }
+  .cell.head .sym { background: #222; color: #fff; }
+  .cell .idx { font-size: 10px; color: #888; }
+
+  table { border-collapse: collapse; width: 100%; }
+  th, td { border: 1px solid #bbb; padding: 2px 6px; text-align: left; }
+  th { background: #ddd; }
+  tr.last { background: #ffffd0; }
+  #log { max-height: 320px; overflow-y: auto; }
+  #status { font-weight: bold; }
+</style>
+</head>
+<body>
+
+<h1>Práctica 9 - Máquina de Turing (una cinta, determinista)</h1>
+<div class="sub">Teoría de la Computación</div>
+
+<fieldset>
+  <legend>1. Descripción formal (archivo .txt)</legend>
+  <div class="row">
+    <input type="file" id="fileInput" accept=".txt">
+    <button id="btnExample">Cargar ejemplo (contador de cadena, unario)</button>
+  </div>
+  <textarea id="source" spellcheck="false"></textarea>
+  <div class="row"><button id="btnParse">Leer máquina</button></div>
+  <pre id="machineInfo"></pre>
+</fieldset>
+
+<fieldset>
+  <legend>2. Cadena de entrada</legend>
+  <div class="row">
+    w = <input type="text" id="word" value="abc">
+    <button id="btnReset" disabled>Iniciar / Reiniciar</button>
+  </div>
+  <div class="row">
+    <button id="btnStep" disabled>Paso</button>
+    <button id="btnRun" disabled>Ejecutar</button>
+    <button id="btnPause" disabled>Pausa</button>
+    velocidad:
+    <select id="speed">
+      <option value="800">lenta</option>
+      <option value="400" selected>normal</option>
+      <option value="100">rápida</option>
+    </select>
+  </div>
+</fieldset>
+
+<fieldset>
+  <legend>3. Cinta</legend>
+  <div class="row">Estado actual: <b id="curState">-</b> &nbsp; Posición del cabezal: <b id="curHead">-</b> &nbsp; Pasos: <b id="curSteps">0</b></div>
+  <div class="tape" id="tape"></div>
+  <div class="row" id="status"></div>
+</fieldset>
+
+<fieldset>
+  <legend>4. Procesamiento estado por estado</legend>
+  <div id="log">
+    <table>
+      <thead>
+        <tr><th>Paso</th><th>Transición aplicada</th><th>Estado</th><th>Cabezal</th><th>Cinta</th></tr>
+      </thead>
+      <tbody id="logBody"></tbody>
+    </table>
+  </div>
+</fieldset>
+
+<script>
+
+const EXAMPLE = `###Contador de longitud en unario###
+Q={q0,q1,q2,q3,q4}
+Σ={a,b,c}
+T={a,b,c,A,B,C,1,%}
+q0=q0
+B=%
+F={q4}
+δ(q0,a)=(q1,A,R)
+δ(q0,b)=(q1,B,R)
+δ(q0,c)=(q1,C,R)
+δ(q0,1)=(q3,1,L)
+δ(q1,a)=(q1,a,R)
+δ(q1,b)=(q1,b,R)
+δ(q1,c)=(q1,c,R)
+δ(q1,1)=(q1,1,R)
+δ(q1,%)=(q2,1,L)
+δ(q2,a)=(q2,a,L)
+δ(q2,b)=(q2,b,L)
+δ(q2,c)=(q2,c,L)
+δ(q2,1)=(q2,1,L)
+δ(q2,A)=(q0,a,R)
+δ(q2,B)=(q0,b,R)
+δ(q2,C)=(q0,c,R)
+δ(q3,a)=(q3,a,L)
+δ(q3,b)=(q3,b,L)
+δ(q3,c)=(q3,c,L)
+δ(q3,%)=(q4,%,S)`;
+
+const MAX_STEPS = 5000;
+
+
+function splitSet(text) {
+  return text.split(',').map(s => s.trim()).filter(s => s !== '');
+}
+
+function parseMachine(text) {
+  const machine = {
+    states: [], alphabet: [], tapeSymbols: [],
+    start: null, blank: null, finals: [], delta: {}
+  };
+  const errors = [];
+  const rawTransitions = [];
+
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (line === '' || line.startsWith('#')) continue;
+
+    let m;
+    m = line.match(/^(?:δ|d|delta)\s*\(\s*([^,]+?)\s*,\s*([^)]*?)\s*\)\s*=\s*\(\s*([^,]+?)\s*,\s*([^,]*?)\s*,\s*([LRSlrs])\s*\)$/);
+    if (m) {
+      rawTransitions.push({ line: i + 1, from: m[1], read: m[2], to: m[3], write: m[4], move: m[5].toUpperCase() });
+      continue;
+    }
+    m = line.match(/^(Q|Σ|T|Τ|F)\s*=\s*\{(.*)\}$/);
+    if (m) {
+      const items = splitSet(m[2]);
+      if (m[1] === 'Q') machine.states = items;
+      else if (m[1] === 'Σ') machine.alphabet = items;
+      else if (m[1] === 'F') machine.finals = items;
+      else machine.tapeSymbols = items;
+      continue;
+    }
+    m = line.match(/^q0\s*=\s*(\S+)$/);
+    if (m) { machine.start = m[1]; continue; }
+    m = line.match(/^B\s*=\s*(\S*)$/);
+    if (m) { machine.blank = m[1]; continue; }
+
+    errors.push('Línea ' + (i + 1) + ' no reconocida: ' + line);
+  }
+
+  if (machine.states.length === 0) errors.push('Falta el conjunto Q.');
+  if (machine.alphabet.length === 0) errors.push('Falta el alfabeto Σ.');
+  if (!machine.start) errors.push('Falta el estado inicial (q0=...).');
+  if (!machine.blank) errors.push('Falta el símbolo blanco (B=...).');
+
+  for (const t of rawTransitions) {
+    if (t.read === '') t.read = machine.blank;
+    if (t.write === '') t.write = machine.blank;
+
+    if (!machine.states.includes(t.from)) errors.push('Línea ' + t.line + ': estado ' + t.from + ' no está en Q.');
+    if (!machine.states.includes(t.to)) errors.push('Línea ' + t.line + ': estado ' + t.to + ' no está en Q.');
+
+    const key = t.from + '|' + t.read;
+    if (machine.delta[key]) {
+      errors.push('Línea ' + t.line + ': ya existe δ(' + t.from + ',' + t.read + '). La máquina no es determinista.');
+    }
+    machine.delta[key] = t;
+  }
+
+  if (machine.start && machine.states.length && !machine.states.includes(machine.start)) {
+    errors.push('El estado inicial ' + machine.start + ' no está en Q.');
+  }
+  for (const f of machine.finals) {
+    if (!machine.states.includes(f)) errors.push('El estado final ' + f + ' no está en Q.');
+  }
+
+  machine.transitionCount = rawTransitions.length;
+  return { machine, errors };
+}
+
+
+let machine = null;
+let tape = {};      
+let head = 0;
+let state = null;
+let steps = 0;
+let halted = true;
+let timer = null;
+
+function readCell(pos) {
+  return tape[pos] !== undefined ? tape[pos] : machine.blank;
+}
+
+function writeCell(pos, symbol) {
+  if (symbol === machine.blank) delete tape[pos];
+  else tape[pos] = symbol;
+}
+
+function tapeRange() {
+  const positions = Object.keys(tape).map(Number);
+  positions.push(head);
+  return { from: Math.min(...positions) - 2, to: Math.max(...positions) + 2 };
+}
+
+function tapeAsText() {
+  const r = tapeRange();
+  let out = '';
+  for (let p = r.from; p <= r.to; p++) {
+    const s = readCell(p);
+    out += (p === head) ? '[' + s + ']' : ' ' + s + ' ';
+  }
+  return out;
+}
+
+function resetMachine() {
+  stopRun();
+  const word = document.getElementById('word').value.trim();
+
+  for (const c of word) {
+    if (!machine.alphabet.includes(c)) {
+      showStatus('El símbolo "' + c + '" no pertenece a Σ = {' + machine.alphabet.join(',') + '}', true);
+      return;
+    }
+  }
+
+  tape = {};
+  for (let i = 0; i < word.length; i++) writeCell(i, word[i]);
+  head = 0;
+  state = machine.start;
+  steps = 0;
+  halted = false;
+
+  document.getElementById('logBody').innerHTML = '';
+  addLogRow('-', 'configuración inicial');
+  showStatus('');
+  checkFinal();
+  render();
+}
+
+function step() {
+  if (halted) return;
+
+  const symbol = readCell(head);
+  const t = machine.delta[state + '|' + symbol];
+
+  if (!t) {
+    halted = true;
+    showStatus('Se detuvo: no hay transición para δ(' + state + ',' + symbol + '). Cadena RECHAZADA.');
+    render();
+    return;
+  }
+
+  writeCell(head, t.write);
+  if (t.move === 'R') head++;
+  else if (t.move === 'L') head--;
+  state = t.to;
+  steps++;
+
+  addLogRow(steps, 'δ(' + t.from + ',' + t.read + ') = (' + t.to + ',' + t.write + ',' + t.move + ')');
+  checkFinal();
+
+  if (!halted && steps >= MAX_STEPS) {
+    halted = true;
+    showStatus('Se alcanzó el límite de ' + MAX_STEPS + ' pasos (posible ciclo infinito).');
+  }
+  render();
+}
+
+function checkFinal() {
+  if (machine.finals.includes(state)) {
+    halted = true;
+    const r = tapeRange();
+    let result = '';
+    for (let p = r.from; p <= r.to; p++) result += readCell(p);
+    result = result.split(machine.blank).join('');
+    showStatus('Llegó al estado final ' + state + '. Cadena ACEPTADA. Resultado en la cinta: ' + result);
+  }
+}
+
+
+
+function render() {
+  document.getElementById('curState').textContent = state;
+  document.getElementById('curHead').textContent = head;
+  document.getElementById('curSteps').textContent = steps;
+
+  const tapeDiv = document.getElementById('tape');
+  tapeDiv.innerHTML = '';
+  const r = tapeRange();
+  for (let p = r.from; p <= r.to; p++) {
+    const cell = document.createElement('div');
+    cell.className = 'cell' + (p === head ? ' head' : '');
+    cell.innerHTML =
+      '<div class="mark">' + (p === head ? state : '') + '</div>' +
+      '<div class="sym">' + readCell(p) + '</div>' +
+      '<div class="idx">' + p + '</div>';
+    tapeDiv.appendChild(cell);
+  }
+
+  document.getElementById('btnStep').disabled = halted;
+  document.getElementById('btnRun').disabled = halted || timer !== null;
+  document.getElementById('btnPause').disabled = timer === null;
+  if (halted) stopRun();
+}
+
+function addLogRow(stepNum, description) {
+  const body = document.getElementById('logBody');
+  const prev = body.querySelector('tr.last');
+  if (prev) prev.classList.remove('last');
+
+  const tr = document.createElement('tr');
+  tr.className = 'last';
+  tr.innerHTML = '<td>' + stepNum + '</td><td>' + description + '</td><td>' + state +
+                 '</td><td>' + head + '</td><td><pre>' + tapeAsText() + '</pre></td>';
+  body.appendChild(tr);
+  document.getElementById('log').scrollTop = 99999;
+}
+
+function showStatus(text, isError) {
+  const el = document.getElementById('status');
+  el.textContent = text;
+  el.className = isError ? 'row error' : 'row';
+}
+
+function startRun() {
+  if (halted || timer !== null) return;
+  timer = setInterval(step, Number(document.getElementById('speed').value));
+  render();
+}
+
+function stopRun() {
+  if (timer !== null) { clearInterval(timer); timer = null; }
+  document.getElementById('btnPause').disabled = true;
+}
+
+function loadMachine() {
+  stopRun();
+  const result = parseMachine(document.getElementById('source').value);
+  const info = document.getElementById('machineInfo');
+
+  if (result.errors.length > 0) {
+    machine = null;
+    info.className = 'error';
+    info.textContent = 'Errores:\n' + result.errors.join('\n');
+    document.getElementById('btnReset').disabled = true;
+    halted = true;
+    render0();
+    return;
+  }
+
+  machine = result.machine;
+  info.className = '';
+  info.textContent =
+    'M = (Q, Σ, T, δ, q0, B, F)\n' +
+    'Q  = {' + machine.states.join(', ') + '}\n' +
+    'Σ  = {' + machine.alphabet.join(', ') + '}\n' +
+    'T  = {' + machine.tapeSymbols.join(', ') + '}\n' +
+    'q0 = ' + machine.start + '\n' +
+    'B  = ' + machine.blank + '\n' +
+    'F  = {' + machine.finals.join(', ') + '}\n' +
+    'δ  : ' + machine.transitionCount + ' transiciones';
+  document.getElementById('btnReset').disabled = false;
+  resetMachine();
+}
+
+function render0() {
+  document.getElementById('tape').innerHTML = '';
+  document.getElementById('logBody').innerHTML = '';
+  document.getElementById('curState').textContent = '-';
+  document.getElementById('curHead').textContent = '-';
+  document.getElementById('curSteps').textContent = '0';
+  document.getElementById('btnStep').disabled = true;
+  document.getElementById('btnRun').disabled = true;
+  showStatus('');
+}
+
+document.getElementById('fileInput').addEventListener('change', function () {
+  const file = this.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = function () {
+    document.getElementById('source').value = reader.result;
+    loadMachine();
+  };
+  reader.readAsText(file, 'UTF-8');
+});
+
+document.getElementById('btnExample').onclick = function () {
+  document.getElementById('source').value = EXAMPLE;
+  document.getElementById('word').value = 'abc'; 
+  loadMachine();
+};
+document.getElementById('btnParse').onclick = loadMachine;
+document.getElementById('btnReset').onclick = function () { if (machine) resetMachine(); };
+document.getElementById('btnStep').onclick = function () { stopRun(); step(); };
+document.getElementById('btnRun').onclick = startRun;
+document.getElementById('btnPause').onclick = function () { stopRun(); render(); };
+document.getElementById('speed').onchange = function () {
+  if (timer !== null) { stopRun(); startRun(); }
+};
+</script>
+</body>
+</html>
